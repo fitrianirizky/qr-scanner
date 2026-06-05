@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QR Scanner</title>
+
+  <!--
+  ============================================================
+    LIBRARY YANG DIGUNAKAN (dimuat otomatis dari CDN):
+    1. jsQR v1.4.0  — library utama untuk membaca QR code
+       dari data pixel kamera maupun gambar
+       https://github.com/cozmo/jsQR
+  ============================================================
+  -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+
+  <style>
+    /* ── Google Fonts ── */
+    @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;800&display=swap');
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #0a0a0f;
+      --surface:  #12121a;
+      --border:   #1e1e2e;
+      --accent:   #00e5a0;
+      --accent2:  #7c3aed;
+      --text:     #e2e8f0;
+      --muted:    #64748b;
+      --danger:   #f43f5e;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Syne', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 24px 16px 64px;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    /* background glow */
+    body::before {
+      content: '';
+      position: fixed;
+      top: -30%; left: -20%;
+      width: 70%; height: 70%;
+      background: radial-gradient(ellipse, rgba(124,58,237,.12) 0%, transparent 70%);
+      pointer-events: none; z-index: 0;
+    }
+    body::after {
+      content: '';
+      position: fixed;
+      bottom: -20%; right: -10%;
+      width: 50%; height: 50%;
+      background: radial-gradient(ellipse, rgba(0,229,160,.08) 0%, transparent 70%);
+      pointer-events: none; z-index: 0;
+    }
+
+    .wrapper {
+      width: 100%;
+      max-width: 480px;
+      position: relative;
+      z-index: 1;
+    }
+
+    /* ── Header ── */
+    header { text-align: center; margin-bottom: 36px; }
+
+    .logo-line {
+      display: flex; align-items: center;
+      justify-content: center; gap: 10px; margin-bottom: 6px;
+    }
+    .logo-icon {
+      width: 36px; height: 36px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 3px;
+    }
+    .logo-icon span { background: var(--accent); border-radius: 2px; display: block; }
+    .logo-icon span:last-child { background: var(--accent2); }
+
+    h1 { font-size: 28px; font-weight: 800; letter-spacing: -.5px; color: #fff; }
+    h1 em { font-style: normal; color: var(--accent); }
+
+    .tagline {
+      font-family: 'Space Mono', monospace;
+      font-size: 11px; color: var(--muted);
+      letter-spacing: 2px; text-transform: uppercase;
+    }
+
+    /* ── Card base ── */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      margin-bottom: 20px;
+      position: relative;
+      overflow: hidden;
+    }
+    .card::before {
+      content: '';
+      position: absolute; top: 0; left: 0; right: 0; height: 1px;
+      background: linear-gradient(90deg, transparent, var(--accent2), var(--accent), transparent);
+    }
+
+    /* ── Viewport (kamera) ── */
+    .viewport {
+      position: relative;
+      width: 100%; aspect-ratio: 1;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+    }
+
+    video, canvas#preview {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover; border-radius: 12px;
+    }
+    canvas#preview { z-index: 2; }
+
+    /* garis sudut pemindai */
+    .scan-overlay {
+      position: absolute; inset: 0;
+      z-index: 3; pointer-events: none;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .scan-frame { width: 55%; aspect-ratio: 1; position: relative; }
+    .scan-frame::before,
+    .scan-frame::after,
+    .scan-frame .cb,
+    .scan-frame .cl {
+      content: '';
+      position: absolute;
+      width: 24px; height: 24px;
+      border-color: var(--accent); border-style: solid;
+    }
+    .scan-frame::before { top:0; left:0;  border-width: 3px 0 0 3px; border-radius: 4px 0 0 0; }
+    .scan-frame::after  { top:0; right:0; border-width: 3px 3px 0 0; border-radius: 0 4px 0 0; }
+    .scan-frame .cb     { bottom:0; right:0; border-width: 0 3px 3px 0; border-radius: 0 0 4px 0; }
+    .scan-frame .cl     { bottom:0; left:0;  border-width: 0 0 3px 3px; border-radius: 0 0 0 4px; }
+
+    /* garis scan animasi */
+    .scan-line {
+      position: absolute; left: 4px; right: 4px;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      animation: scanAnim 2s ease-in-out infinite;
+      top: 0; opacity: 0;
+    }
+    @keyframes scanAnim {
+      0%   { top: 4px; opacity: 0; }
+      10%  { opacity: 1; }
+      90%  { opacity: 1; }
+      100% { top: calc(100% - 6px); opacity: 0; }
+    }
+
+    /* layar idle (sebelum kamera aktif) */
+    .idle-screen {
+      position: absolute; inset: 0; z-index: 4;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 12px;
+      background: rgba(10,10,15,.92); border-radius: 12px;
+    }
+    .idle-icon { font-size: 48px; animation: pulse 2.5s ease-in-out infinite; }
+    @keyframes pulse {
+      0%,100% { transform: scale(1); opacity: 1; }
+      50%      { transform: scale(1.08); opacity: .7; }
+    }
+    .idle-text {
+      font-family: 'Space Mono', monospace;
+      font-size: 12px; color: var(--muted);
+      text-align: center; letter-spacing: 1px;
+    }
+
+    /* ── Status bar ── */
+    .status-bar {
+      display: flex; align-items: center;
+      gap: 8px; margin-top: 16px;
+      font-family: 'Space Mono', monospace;
+      font-size: 12px; color: var(--muted);
+    }
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%; background: var(--muted); flex-shrink: 0;
+    }
+    .dot.active  { background: var(--accent);  box-shadow: 0 0 8px  var(--accent);  animation: blink 1s ease-in-out infinite; }
+    .dot.success { background: var(--accent);  box-shadow: 0 0 12px var(--accent); }
+    .dot.error   { background: var(--danger);  box-shadow: 0 0 8px  var(--danger); }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+    /* ── Tombol ── */
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 16px; }
+
+    .btn {
+      border: none; border-radius: 10px;
+      padding: 12px 16px;
+      font-family: 'Syne', sans-serif; font-size: 14px; font-weight: 600;
+      cursor: pointer; transition: all .2s;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .btn-primary {
+      background: var(--accent); color: #0a0a0f;
+      grid-column: 1 / -1;
+    }
+    .btn-primary:hover  { filter: brightness(1.1); transform: translateY(-1px); }
+    .btn-primary:active { transform: translateY(0); }
+    .btn-secondary { background: var(--border); color: var(--text); }
+    .btn-secondary:hover { background: #2a2a3e; }
+    .btn:disabled { opacity: .4; cursor: not-allowed; transform: none !important; }
+
+    /* ── Kartu Hasil ── */
+    .result-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px; margin-bottom: 20px;
+      display: none;
+      animation: slideUp .4s cubic-bezier(.16,1,.3,1);
+    }
+    .result-card.visible { display: block; }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(20px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .result-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 10px; letter-spacing: 2px;
+      text-transform: uppercase; color: var(--accent); margin-bottom: 10px;
+    }
+    .result-url {
+      font-family: 'Space Mono', monospace; font-size: 13px;
+      color: var(--text); word-break: break-all;
+      background: rgba(0,229,160,.06);
+      border: 1px solid rgba(0,229,160,.2);
+      border-radius: 8px; padding: 12px;
+      margin-bottom: 16px; line-height: 1.6;
+    }
+
+    /* riwayat scan */
+    .history-label {
+      font-family: 'Space Mono', monospace;
+      font-size: 10px; letter-spacing: 2px;
+      text-transform: uppercase; color: var(--muted);
+      margin: 16px 0 8px;
+    }
+    .history-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+    .history-item {
+      font-family: 'Space Mono', monospace; font-size: 11px;
+      color: var(--muted); background: var(--border);
+      border-radius: 8px; padding: 8px 12px;
+      display: flex; align-items: center; gap: 8px;
+      cursor: pointer; transition: background .15s;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .history-item:hover { background: #2a2a3e; color: var(--text); }
+
+    .open-btn {
+      width: 100%;
+      background: linear-gradient(135deg, var(--accent2), var(--accent));
+      color: #fff; border: none; border-radius: 10px;
+      padding: 14px;
+      font-family: 'Syne', sans-serif; font-size: 15px; font-weight: 700;
+      cursor: pointer; transition: all .2s;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .open-btn:hover { filter: brightness(1.15); transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,229,160,.25); }
+
+    /* ── Upload ── */
+    .section-title {
+      font-size: 13px; font-weight: 600;
+      color: var(--muted); letter-spacing: 1px;
+      text-transform: uppercase; margin-bottom: 14px;
+    }
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: 12px; padding: 28px 16px;
+      text-align: center; cursor: pointer;
+      transition: all .2s; position: relative;
+    }
+    .drop-zone:hover, .drop-zone.over {
+      border-color: var(--accent);
+      background: rgba(0,229,160,.04);
+    }
+    .drop-zone input[type="file"] {
+      position: absolute; inset: 0;
+      opacity: 0; cursor: pointer;
+      width: 100%; height: 100%;
+    }
+    .drop-icon { font-size: 32px; margin-bottom: 8px; }
+    .drop-text { font-family: 'Space Mono', monospace; font-size: 12px; color: var(--muted); }
+    .drop-text strong { color: var(--accent); }
+
+    canvas#decode { display: none; }
+
+    /* ── Notifikasi toast ── */
+    .toast {
+      position: fixed; top: 20px; left: 50%;
+      transform: translateX(-50%) translateY(-80px);
+      padding: 12px 24px; border-radius: 50px;
+      font-weight: 700; font-size: 14px;
+      z-index: 999; transition: transform .4s cubic-bezier(.16,1,.3,1);
+      white-space: nowrap; pointer-events: none;
+    }
+    .toast.show { transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+<div class="wrapper">
+
+  <!-- ── Header ── -->
+  <header>
+    <div class="logo-line">
+      <div class="logo-icon">
+        <span></span><span></span><span></span><span></span>
+      </div>
+      <h1>QR<em>Scan</em></h1>
+    </div>
+    <p class="tagline">// Pindai · Buka · Jelajahi</p>
+  </header>
+
+  <!-- ── Kartu Kamera ── -->
+  <div class="card">
+
+    <!-- area tampilan kamera -->
+    <div class="viewport">
+      <video id="video" playsinline muted></video>
+      <canvas id="preview"></canvas>
+
+      <!-- sudut scan frame -->
+      <div class="scan-overlay">
+        <div class="scan-frame">
+          <span class="cb"></span>
+          <span class="cl"></span>
+          <div class="scan-line"></div>
+        </div>
+      </div>
+
+      <!-- layar sebelum kamera aktif -->
+      <div class="idle-screen" id="idleScreen">
+        <div class="idle-icon">📷</div>
+        <div class="idle-text">Tekan tombol di bawah<br>untuk mulai memindai</div>
+      </div>
+    </div>
+
+    <!-- status -->
+    <div class="status-bar">
+      <div class="dot" id="dot"></div>
+      <span id="statusText">Siap memindai</span>
+    </div>
+
+    <!-- tombol kontrol -->
+    <div class="btn-row">
+      <button class="btn btn-primary" id="startBtn" onclick="startCamera()">
+        📷 Aktifkan Kamera
+      </button>
+      <button class="btn btn-secondary" id="stopBtn" onclick="stopCamera()" disabled>
+        ⏹ Stop
+      </button>
+      <button class="btn btn-secondary" id="flipBtn" onclick="flipCamera()" disabled>
+        🔄 Flip Kamera
+      </button>
+    </div>
+  </div>
+
+  <!-- ── Kartu Hasil ── -->
+  <div class="result-card" id="resultCard">
+    <div class="result-label">✓ QR Terdeteksi</div>
+    <div class="result-url" id="resultUrl">—</div>
+    <button class="open-btn" id="openBtn">🔗 Buka Tautan</button>
+
+    <!-- riwayat scan -->
+    <div id="historySection" style="display:none">
+      <div class="history-label">Riwayat Scan</div>
+      <ul class="history-list" id="historyList"></ul>
+    </div>
+  </div>
+
+  <!-- ── Upload Gambar ── -->
+  <div class="card">
+    <div class="section-title">📁 Atau Unggah Gambar QR</div>
+    <div class="drop-zone" id="dropZone">
+      <input type="file" id="fileInput" accept="image/*" onchange="handleFile(event)" />
+      <div class="drop-icon">🖼️</div>
+      <div class="drop-text">
+        <strong>Klik</strong> atau seret gambar ke sini<br>
+        PNG · JPG · WebP didukung
+      </div>
+    </div>
+  </div>
+
+  <!-- canvas tersembunyi untuk decode gambar -->
+  <canvas id="decode"></canvas>
+</div>
+
+<!-- toast notifikasi -->
+<div class="toast" id="toast"></div>
+
+<!-- ============================================================
+     JAVASCRIPT UTAMA
+     ============================================================ -->
+<script>
+  /* ── State ── */
+  let stream      = null;   // MediaStream kamera
+  let scanning    = false;  // apakah sedang loop scan
+  let animFrame   = null;   // ID requestAnimationFrame
+  let facingMode  = 'environment'; // kamera belakang secara default
+  let lastResult  = '';     // hasil QR terakhir (cegah duplikat)
+  let history     = [];     // riwayat scan
+
+  /* ── Referensi elemen DOM ── */
+  const video      = document.getElementById('video');
+  const preview    = document.getElementById('preview');
+  const pctx       = preview.getContext('2d');
+  const startBtn   = document.getElementById('startBtn');
+  const stopBtn    = document.getElementById('stopBtn');
+  const flipBtn    = document.getElementById('flipBtn');
+  const dot        = document.getElementById('dot');
+  const statusText = document.getElementById('statusText');
+  const idleScreen = document.getElementById('idleScreen');
+  const resultCard = document.getElementById('resultCard');
+  const resultUrl  = document.getElementById('resultUrl');
+  const openBtn    = document.getElementById('openBtn');
+
+  /* ── Helper: ubah status bar ── */
+  function setStatus(type, text) {
+    dot.className = 'dot ' + type;
+    statusText.textContent = text;
+  }
+
+  /* ── Helper: tampilkan toast notifikasi ── */
+  function showToast(msg, color = '#00e5a0') {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.style.background = color;
+    t.style.color = color === '#f43f5e' ? '#fff' : '#0a0a0f';
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2500);
+  }
+
+  /* ── Mulai kamera ── */
+  async function startCamera() {
+    try {
+      if (stream) stopCamera(); // hentikan stream lama dulu
+
+      // minta akses kamera sesuai facingMode
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+
+      video.srcObject = stream;
+      await video.play();
+
+      scanning = true;
+      idleScreen.style.display = 'none';
+      startBtn.disabled = true;
+      stopBtn.disabled  = false;
+      flipBtn.disabled  = false;
+      lastResult = '';
+
+      setStatus('active', 'Kamera aktif · Mencari QR code...');
+      tick(); // mulai loop deteksi
+    } catch (err) {
+      setStatus('error', 'Akses kamera ditolak');
+      showToast('❌ Tidak bisa akses kamera', '#f43f5e');
+      console.error(err);
+    }
+  }
+
+  /* ── Hentikan kamera ── */
+  function stopCamera() {
+    scanning = false;
+    if (animFrame) cancelAnimationFrame(animFrame);
+    if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+    video.srcObject = null;
+    idleScreen.style.display = 'flex';
+    startBtn.disabled = false;
+    stopBtn.disabled  = true;
+    flipBtn.disabled  = true;
+    setStatus('', 'Siap memindai');
+  }
+
+  /* ── Balik kamera (depan/belakang) ── */
+  async function flipCamera() {
+    facingMode = facingMode === 'environment' ? 'user' : 'environment';
+    await startCamera();
+  }
+
+  /* ── Loop utama: ambil frame video → decode QR ── */
+  function tick() {
+    if (!scanning) return;
+
+    if (video.readyState === video.HAVE_ENOUGH_DATA) {
+      // gambar frame video ke canvas tersembunyi
+      preview.width  = video.videoWidth;
+      preview.height = video.videoHeight;
+      pctx.drawImage(video, 0, 0);
+
+      // ambil data pixel
+      const imgData = pctx.getImageData(0, 0, preview.width, preview.height);
+
+      // jsQR: coba baca QR dari data pixel
+      const code = jsQR(imgData.data, imgData.width, imgData.height, {
+        inversionAttempts: 'dontInvert'
+      });
+
+      if (code) {
+        // QR ditemukan
+        if (code.data !== lastResult) {
+          lastResult = code.data;
+          drawHighlight(code.location); // gambar kotak hijau di sekitar QR
+          showResult(code.data);
+        }
+      } else {
+        setStatus('active', 'Kamera aktif · Mencari QR code...');
+      }
+    }
+
+    // ulangi di frame berikutnya (~60fps)
+    animFrame = requestAnimationFrame(tick);
+  }
+
+  /* ── Gambar kotak highlight di sekitar QR ── */
+  function drawHighlight(loc) {
+    pctx.beginPath();
+    pctx.moveTo(loc.topLeftCorner.x,     loc.topLeftCorner.y);
+    pctx.lineTo(loc.topRightCorner.x,    loc.topRightCorner.y);
+    pctx.lineTo(loc.bottomRightCorner.x, loc.bottomRightCorner.y);
+    pctx.lineTo(loc.bottomLeftCorner.x,  loc.bottomLeftCorner.y);
+    pctx.closePath();
+    pctx.lineWidth   = 4;
+    pctx.strokeStyle = '#00e5a0';
+    pctx.stroke();
+  }
+
+  /* ── Tampilkan hasil QR ── */
+  function showResult(data) {
+    setStatus('success', 'QR berhasil dipindai!');
+    resultUrl.textContent = data;
+    resultCard.classList.add('visible');
+
+    const isUrl = /^https?:\/\//i.test(data); // cek apakah data berupa URL
+
+    // tombol aksi
+    openBtn.innerHTML = isUrl ? '🔗 Buka Tautan' : '📋 Salin Teks';
+    openBtn.onclick = () => {
+      if (isUrl) {
+        window.open(data, '_blank', 'noopener,noreferrer'); // buka URL di tab baru
+      } else {
+        navigator.clipboard?.writeText(data).then(() => showToast('📋 Teks disalin!'));
+      }
+    };
+
+    showToast(isUrl ? '✅ Tautan ditemukan!' : '✅ Teks ditemukan!');
+    addHistory(data, isUrl);
+  }
+
+  /* ── Tambah ke riwayat ── */
+  function addHistory(data, isUrl) {
+    // hindari duplikat berurutan
+    if (history[0] === data) return;
+    history.unshift(data);
+    if (history.length > 10) history.pop(); // simpan max 10 item
+
+    const section = document.getElementById('historySection');
+    const list    = document.getElementById('historyList');
+    section.style.display = 'block';
+
+    list.innerHTML = history.map(item =>
+      `<li class="history-item" onclick="reuseHistory('${item.replace(/'/g,"&#39;")}')">
+        ${/^https?:\/\//i.test(item) ? '🔗' : '📄'} ${item}
+      </li>`
+    ).join('');
+  }
+
+  /* ── Klik item riwayat ── */
+  function reuseHistory(data) {
+    showResult(data);
+  }
+
+  /* ── Handle file gambar yang diunggah ── */
+  function handleFile(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+
+    img.onload = () => {
+      const c   = document.getElementById('decode');
+      const ctx = c.getContext('2d');
+      c.width   = img.naturalWidth;
+      c.height  = img.naturalHeight;
+      ctx.drawImage(img, 0, 0);
+
+      // baca pixel dari gambar
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+
+      // jsQR: coba baca QR dari gambar statis
+      const code = jsQR(imgData.data, imgData.width, imgData.height, {
+        inversionAttempts: 'attemptBoth' // lebih agresif untuk gambar statis
+      });
+
+      URL.revokeObjectURL(url);
+
+      if (code) {
+        showResult(code.data);
+        setStatus('success', 'QR dari gambar berhasil dibaca!');
+      } else {
+        showToast('❌ QR tidak terdeteksi di gambar', '#f43f5e');
+        setStatus('error', 'QR tidak ditemukan');
+      }
+    };
+
+    img.src = url;
+  }
+
+  /* ── Drag & Drop pada zona upload ── */
+  const dropZone = document.getElementById('dropZone');
+
+  dropZone.addEventListener('dragover', e => {
+    e.preventDefault();
+    dropZone.classList.add('over');
+  });
+
+  dropZone.addEventListener('dragleave', () => {
+    dropZone.classList.remove('over');
+  });
+
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('over');
+    const file = e.dataTransfer.files[0];
+    if (file?.type.startsWith('image/')) {
+      handleFile({ target: { files: [file] } });
+    }
+  });
+</script>
+
+</body>
+</html>
